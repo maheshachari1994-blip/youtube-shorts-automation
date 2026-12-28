@@ -80,9 +80,11 @@ def create_thumbnail(
     draw.rounded_rectangle([(width // 2 - 140, div_y), (width // 2 + 140, div_y + 10)], radius=5, fill=(56, 189, 248))
 
     if stickman:
-        # Draw glowing sun/goal orb and stickman on steps
+        from .stickman_animator import draw_articulated_stickman
+
+        # Draw glowing sun/goal orb and articulated victory stickman on steps
         orb_cx, orb_cy = width - 220, div_y + 140
-        for r, col in [(75, (60, 50, 120)), (48, (250, 204, 21))]:
+        for r, col in [(90, (60, 50, 120)), (56, (250, 204, 21))]:
             draw.ellipse([(orb_cx - r, orb_cy - r), (orb_cx + r, orb_cy + r)], fill=col)
 
         steps = [
@@ -90,18 +92,30 @@ def create_thumbnail(
             (380, div_y + 380, 620, div_y + 420),
             (580, div_y + 290, 840, div_y + 330),
         ]
-        for x1, y1, x2, y2 in steps:
-            draw.rounded_rectangle([(x1, y1), (x2, y2)], radius=10, fill=(56, 189, 248))
+        for idx, (x1, y1, x2, y2) in enumerate(steps):
+            col = (250, 204, 21) if idx == 2 else (56, 189, 248)
+            draw.rounded_rectangle([(x1, y1), (x2, y2)], radius=10, fill=col)
 
-        cx, foot_y = 500, div_y + 380
-        hip_y, shoulder_y = foot_y - 85, foot_y - 185
-        head_cy = shoulder_y - 42
-        draw.line([(cx, hip_y), (cx - 38, foot_y)], fill=(255, 255, 255), width=14)
-        draw.line([(cx, hip_y), (cx + 38, foot_y)], fill=(255, 255, 255), width=14)
-        draw.line([(cx, hip_y), (cx, shoulder_y)], fill=(255, 255, 255), width=16)
-        draw.line([(cx, shoulder_y + 12), (cx - 70, shoulder_y - 60)], fill=(255, 255, 255), width=13)
-        draw.line([(cx, shoulder_y + 12), (cx + 75, shoulder_y - 75)], fill=(255, 255, 255), width=13)
-        draw.ellipse([(cx - 34, head_cy - 34), (cx + 34, head_cy + 34)], fill=(255, 255, 255))
+        rgba_draw = ImageDraw.Draw(img, "RGBA")
+        draw_articulated_stickman(
+            rgba_draw,
+            hip_x=500,
+            hip_y=div_y + 262,
+            t=1.2,
+            spine_deg=0,
+            head_tilt_deg=-15,
+            l_hip_deg=-22,
+            l_knee_deg=8,
+            r_hip_deg=22,
+            r_knee_deg=8,
+            l_sh_deg=-126,
+            l_el_deg=-22,
+            r_sh_deg=126,
+            r_el_deg=22,
+            scale=0.95,
+            outline_glow=(250, 204, 21, 90),
+            scarf_speed=2.4,
+        )
 
     # Bottom CTA pill
     cta_font = _load_font(40)

@@ -1,12 +1,23 @@
 import math
 import re
+import struct
 import subprocess
-import textwrap
+import wave
+from dataclasses import dataclass
 from pathlib import Path
 from typing import List, Optional, Tuple
 from PIL import Image, ImageDraw, ImageFont
 
 import config
+from .stickman_animator import clamp, ease_out_back, render_stickman_scene
+
+
+@dataclass
+class CaptionChunk:
+    start: float
+    end: float
+    words: List[str]
+    word_ranges: List[Tuple[float, float]]
 
 
 def _get_audio_duration(audio_path: Path) -> float:
@@ -27,19 +38,69 @@ def _parse_srt_time(ts: str) -> float:
     return int(h) * 3600 + int(m) * 60 + int(s) + int(ms) / 1000.0
 
 
-def _parse_srt(srt_path: Path) -> List[Tuple[float, float, str]]:
+def _build_caption_chunks(srt_path: Path, max_words_per_chunk: int = 3) -> List[CaptionChunk]:
+    """Splits SRT sentences into snappy 2-4 word chunks with per-word highlight timings."""
     content = srt_path.read_text(encoding="utf-8").strip()
     if not content:
         return []
+
     blocks = re.split(r"\n\s*\n", content)
-    items: List[Tuple[float, float, str]] = []
+    chunks: List[CaptionChunk] = []
+
     for block in blocks:
         lines = [ln.strip() for ln in block.splitlines() if ln.strip()]
-        if len(lines) >= 3 and "-->" in lines[1]:
-            start_s, end_s = lines[1].split("-->")
-            text = " ".join(lines[2:])
-            items.append((_parse_srt_time(start_s), _parse_srt_time(end_s), text))
-    return items
+        if len(lines) < 3 or "-->" not in lines[1]:
+            continue
+        start_s, end_s = lines[1].split("-->")
+        t0 = _parse_srt_time(start_s)
+        t1 = max(t0 + 0.25, _parse_srt_time(end_s))
+        text = " ".join(lines[2:]).strip()
+        words = [w for w in text.split() if w]
+        if not words:
+            continue
+
+        # Group words into phrases of up to max_words_per_chunk (preferring natural punctuation breaks)
+        groups: List[List[str]] = []
+        curr: List[str] = []
+        for w in words:
+            curr.append(w)
+            ends_clause = w.endswith((",", ".", "!", "?", ";", ":"))
+            if len(curr) >= max_words_per_chunk or (ends_clause and len(curr) >= 2):
+                groups.append(curr)
+                curr = []
+        if curr:
+            if len(curr) == 1 and groups and len(groups[-1]) < 4:
+                groups[-1].extend(curr)
+            else:
+                groups.append(curr)
+
+        total_chars = sum(max(2, len(w)) for grp in groups for w in grp)
+        cursor_t = t0
+        span = t1 - t0
+
+        for grp in groups:
+            grp_chars = sum(max(2, len(w)) for w in grp)
+            grp_dur = span * (grp_chars / total_chars)
+            grp_end = cursor_t + grp_dur
+
+            word_ranges: List[Tuple[float, float]] = []
+            w_cursor = cursor_t
+            for w in grp:
+                w_dur = grp_dur * (max(2, len(w)) / grp_chars)
+                word_ranges.append((w_cursor, w_cursor + w_dur))
+                w_cursor += w_dur
+
+            chunks.append(
+                CaptionChunk(
+                    start=cursor_t,
+                    end=grp_end,
+                    words=grp,
+                    word_ranges=word_ranges,
+                )
+            )
+            cursor_t = grp_end
+
+    return chunks
 
 
 def _load_caption_font(font_name: str, size: int) -> ImageFont.FreeTypeFont:
@@ -59,189 +120,150 @@ def _load_caption_font(font_name: str, size: int) -> ImageFont.FreeTypeFont:
     return ImageFont.load_default()
 
 
-def _create_gradient_bg(width: int, height: int) -> Image.Image:
-    img = Image.new("RGB", (width, height))
-    draw = ImageDraw.Draw(img)
-    top_color = (10, 15, 35)
-    mid_color = (28, 22, 68)
-    bot_color = (12, 16, 30)
+def _create_ambient_pad(wav_path: Path, duration: float) -> None:
+    """Generates a warm, subtle motivational ambient chord pad (Am -> F -> C -> G)."""
+    sr = 22050
+    n_samples = int(duration * sr)
+    # Warm low-register chord voicings (Hz)
+    chords = [
+        (110.00, 164.81, 220.00, 261.63),  # Am
+        (87.31, 130.81, 174.61, 220.00),   # Fmaj7
+        (130.81, 196.00, 261.63, 329.63),  # C
+        (98.00, 146.83, 196.00, 246.94),   # G
+    ]
+    chord_len = 3.5
 
-    for y in range(height):
-        ratio = y / height
-        if ratio < 0.5:
-            t = ratio * 2
-            c = tuple(int(top_color[i] * (1 - t) + mid_color[i] * t) for i in range(3))
-        else:
-            t = (ratio - 0.5) * 2
-            c = tuple(int(mid_color[i] * (1 - t) + bot_color[i] * t) for i in range(3))
-        draw.line([(0, y), (width, y)], fill=c)
-    return img
+    frames = bytearray()
+    two_pi = 2.0 * math.pi
+    for i in range(n_samples):
+        t = i / sr
+        c_idx = int(t / chord_len) % len(chords)
+        local_t = t % chord_len
+        # Smooth crossfade envelope per chord
+        env = math.sin(math.pi * clamp(local_t / chord_len)) ** 0.45
+        # Global fade-in / fade-out
+        g_env = clamp(t / 1.0) * clamp((duration - t) / 1.2)
+        freqs = chords[c_idx]
+        val = 0.0
+        for f in freqs:
+            val += math.sin(two_pi * f * t)
+        # Soft pulse + warmth
+        pulse = 0.85 + 0.15 * math.sin(two_pi * 0.5 * t)
+        sample = int(max(-1.0, min(1.0, (val / len(freqs)) * env * g_env * pulse * 0.55)) * 32767)
+        frames.extend(struct.pack("<h", sample))
+
+    with wave.open(str(wav_path), "wb") as wf:
+        wf.setnchannels(1)
+        wf.setsampwidth(2)
+        wf.setframerate(sr)
+        wf.writeframes(bytes(frames))
 
 
-def _draw_animated_stickman_frame(
-    base_bg: Image.Image,
+def _draw_caption_overlay(
+    draw: ImageDraw.ImageDraw,
+    w: int,
+    h: int,
     t: float,
     duration: float,
-    caption: str,
+    chunks: List[CaptionChunk],
     caption_font: ImageFont.FreeTypeFont,
     badge_font: ImageFont.FreeTypeFont,
-) -> Image.Image:
-    w, h = base_bg.size
-    frame = base_bg.copy()
-    draw = ImageDraw.Draw(frame, "RGBA")
+    badge_label: str,
+) -> None:
+    p = clamp(t / max(duration, 0.1))
 
-    p = min(max(t / max(duration, 0.1), 0.0), 1.0)
-
-    # Top motivational badge
-    badge_text = "STICKMAN MOTIVATION"
-    bb = draw.textbbox((0, 0), badge_text, font=badge_font)
+    # Top motivational pill badge with subtle breathing pulse
+    bb = draw.textbbox((0, 0), badge_label, font=badge_font)
     bw = bb[2] - bb[0] + 64
     bh = bb[3] - bb[1] + 28
     bx = (w - bw) // 2
-    draw.rounded_rectangle([(bx, 85), (bx + bw, 85 + bh)], radius=20, fill=(250, 204, 21, 230))
-    draw.text((bx + 32, 85 + 10), badge_text, font=badge_font, fill=(15, 23, 42, 255))
+    by = 82
+    draw.rounded_rectangle([(bx, by), (bx + bw, by + bh)], radius=20, fill=(250, 204, 21, 235))
+    draw.text((bx + 32, by + 10), badge_label, font=badge_font, fill=(15, 23, 42, 255))
 
-    # Glowing sun & rotating rays at top right
-    orb_cx, orb_cy = int(w * 0.78), int(h * 0.22)
-    sun_scale = 0.85 + 0.35 * max(0.0, (p - 0.6) / 0.4)
-    pulse = 1.0 + 0.08 * math.sin(t * 3.0)
-    for r, col in [
-        (int(145 * sun_scale * pulse), (56, 189, 248, 35)),
-        (int(105 * sun_scale * pulse), (250, 204, 21, 60)),
-        (int(62 * sun_scale), (250, 204, 21, 240)),
-    ]:
-        draw.ellipse([(orb_cx - r, orb_cy - r), (orb_cx + r, orb_cy + r)], fill=col)
+    # Active animated karaoke caption
+    active_chunk: Optional[CaptionChunk] = None
+    for ch in chunks:
+        if ch.start <= t <= ch.end:
+            active_chunk = ch
+            break
 
-    # Rotating rays during climb/victory
-    num_rays = 8
-    for i in range(num_rays):
-        angle = t * 0.6 + i * (2 * math.pi / num_rays)
-        r1 = int(74 * sun_scale)
-        r2 = int(125 * sun_scale * pulse)
-        x1 = orb_cx + int(r1 * math.cos(angle))
-        y1 = orb_cy + int(r1 * math.sin(angle))
-        x2 = orb_cx + int(r2 * math.cos(angle))
-        y2 = orb_cy + int(r2 * math.sin(angle))
-        draw.line([(x1, y1), (x2, y2)], fill=(250, 204, 21, 140), width=5)
+    if active_chunk:
+        pop = ease_out_back(clamp((t - active_chunk.start) / 0.14))
+        slide_y = int((1.0 - pop) * 26)
+        alpha_scale = clamp((t - active_chunk.start) / 0.10)
 
-    # Floating golden particles
-    for idx in range(14):
-        px = int((w * ((idx * 73 + 19) % 100) / 100.0 + math.sin(t * 1.5 + idx) * 20) % w)
-        py = int((1250 - ((t * (45 + (idx % 5) * 15) + idx * 90) % 950)))
-        pr = 3 + (idx % 4)
-        alpha = 110 if p < 0.7 else 190
-        draw.ellipse([(px - pr, py - pr), (px + pr, py + pr)], fill=(250, 204, 21, alpha))
+        space_w = draw.textlength(" ", font=caption_font)
+        word_widths = [draw.textlength(wd, font=caption_font) for wd in active_chunk.words]
 
-    # 4 ascending steps
-    steps = [
-        (80, 1080, 310, 1135),
-        (300, 950, 540, 1005),
-        (520, 820, 770, 875),
-        (740, 690, 1000, 745),
-    ]
-    # Determine stickman position & pose across 3 acts
-    # Act 1 (0.00 - 0.22): standing on step 0, head slightly bowed (struggle)
-    # Act 2 (0.22 - 0.78): climbing smoothly from step 0 -> step 3
-    # Act 3 (0.78 - 1.00): standing on step 3, arms raised in victory!
-    if p < 0.22:
-        cx = 195
-        foot_y = 1080
-        pose = "struggle"
-        active_step = 0
-    elif p < 0.78:
-        climb_p = (p - 0.22) / 0.56
-        seg = min(int(climb_p * 3), 2)
-        local_p = (climb_p * 3) - seg
-        x_centers = [195, 420, 645, 870]
-        y_tops = [1080, 950, 820, 690]
-        cx = int(x_centers[seg] + (x_centers[seg + 1] - x_centers[seg]) * local_p)
-        # Arc jump/step between levels
-        arc = math.sin(local_p * math.pi) * 45
-        foot_y = int(y_tops[seg] + (y_tops[seg + 1] - y_tops[seg]) * local_p - arc)
-        pose = "climb"
-        active_step = seg + (1 if local_p > 0.5 else 0)
-    else:
-        cx = 870
-        foot_y = 690
-        pose = "victory"
-        active_step = 3
+        # Wrap words into max 2 balanced lines if wider than box limit
+        max_line_w = w - 150
+        lines: List[List[int]] = [[]]
+        curr_w = 0.0
+        for idx, ww in enumerate(word_widths):
+            add_w = ww + (space_w if lines[-1] else 0.0)
+            if lines[-1] and curr_w + add_w > max_line_w:
+                lines.append([idx])
+                curr_w = ww
+            else:
+                lines[-1].append(idx)
+                curr_w += add_w
 
-    for idx, (x1, y1, x2, y2) in enumerate(steps):
-        if idx <= active_step:
-            fill_col = (250, 204, 21, 240) if idx == 3 and pose == "victory" else (56, 189, 248, 255)
-        else:
-            fill_col = (51, 65, 85, 220)
-        draw.rounded_rectangle([(x1, y1), (x2, y2)], radius=12, fill=fill_col)
+        line_heights: List[int] = []
+        line_widths: List[float] = []
+        for ln_idxs in lines:
+            ln_txt = " ".join(active_chunk.words[i] for i in ln_idxs)
+            lb = draw.textbbox((0, 0), ln_txt, font=caption_font)
+            line_heights.append(max(44, lb[3] - lb[1]))
+            ln_w = sum(word_widths[i] for i in ln_idxs) + space_w * max(0, len(ln_idxs) - 1)
+            line_widths.append(ln_w)
 
-    # Draw Stickman
-    hip_y = foot_y - 105
-    shoulder_y = hip_y - 120
-    head_cy = shoulder_y - 52
-
-    if pose == "struggle":
-        lean = 12
-        stride = 26
-        draw.line([(cx, hip_y), (cx - stride, foot_y)], fill=(255, 255, 255, 255), width=15)
-        draw.line([(cx, hip_y), (cx + stride, foot_y)], fill=(255, 255, 255, 255), width=15)
-        draw.line([(cx, hip_y), (cx + lean, shoulder_y)], fill=(255, 255, 255, 255), width=17)
-        draw.line([(cx + lean, shoulder_y + 15), (cx + lean - 35, shoulder_y + 75)], fill=(255, 255, 255, 255), width=13)
-        draw.line([(cx + lean, shoulder_y + 15), (cx + lean + 40, shoulder_y + 70)], fill=(255, 255, 255, 255), width=13)
-        draw.ellipse([(cx + lean + 6 - 40, head_cy + 10 - 40), (cx + lean + 6 + 40, head_cy + 10 + 40)], fill=(255, 255, 255, 255))
-    elif pose == "climb":
-        swing = math.sin(t * 9.0) * 42
-        arm_swing = math.cos(t * 9.0) * 52
-        lean = 16
-        draw.line([(cx, hip_y), (cx + int(swing), foot_y)], fill=(255, 255, 255, 255), width=15)
-        draw.line([(cx, hip_y), (cx - int(swing), foot_y)], fill=(255, 255, 255, 255), width=15)
-        draw.line([(cx, hip_y), (cx + lean, shoulder_y)], fill=(255, 255, 255, 255), width=17)
-        draw.line([(cx + lean, shoulder_y + 15), (cx + lean + int(arm_swing), shoulder_y + 45)], fill=(255, 255, 255, 255), width=13)
-        draw.line([(cx + lean, shoulder_y + 15), (cx + lean - int(arm_swing), shoulder_y + 45)], fill=(255, 255, 255, 255), width=13)
-        draw.ellipse([(cx + lean - 40, head_cy - 40), (cx + lean + 40, head_cy + 40)], fill=(255, 255, 255, 255))
-    else:
-        bob = int(math.sin(t * 5.0) * 6)
-        draw.line([(cx, hip_y), (cx - 42, foot_y)], fill=(255, 255, 255, 255), width=15)
-        draw.line([(cx, hip_y), (cx + 42, foot_y)], fill=(255, 255, 255, 255), width=15)
-        draw.line([(cx, hip_y), (cx, shoulder_y + bob)], fill=(255, 255, 255, 255), width=17)
-        draw.line([(cx, shoulder_y + 15 + bob), (cx - 78, shoulder_y - 70 + bob)], fill=(255, 255, 255, 255), width=14)
-        draw.line([(cx, shoulder_y + 15 + bob), (cx + 78, shoulder_y - 70 + bob)], fill=(255, 255, 255, 255), width=14)
-        draw.ellipse([(cx - 42, head_cy + bob - 42), (cx + 42, head_cy + bob + 42)], fill=(255, 255, 255, 255))
-
-    # Draw Kannada / English Captions via Pillow (perfect raqm shaping!)
-    if caption:
-        wrapped_lines = textwrap.wrap(caption, width=28)[:3]
-        line_heights = []
-        line_widths = []
-        for ln in wrapped_lines:
-            lb = draw.textbbox((0, 0), ln, font=caption_font)
-            line_widths.append(lb[2] - lb[0])
-            line_heights.append(lb[3] - lb[1])
-
-        total_h = sum(line_heights) + max(0, len(wrapped_lines) - 1) * 18
-        box_w = min(w - 80, max(line_widths) + 80)
+        total_h = sum(line_heights) + max(0, len(lines) - 1) * 20
+        box_w = min(w - 72, int(max(line_widths) + 84))
         box_h = total_h + 56
         box_x = (w - box_w) // 2
-        box_y = h - 380 - box_h // 2
+        box_y = h - 340 - box_h // 2 + slide_y
 
         draw.rounded_rectangle(
             [(box_x, box_y), (box_x + box_w, box_y + box_h)],
-            radius=24,
-            fill=(15, 23, 42, 210),
-            outline=(56, 189, 248, 180),
+            radius=26,
+            fill=(15, 23, 42, int(222 * alpha_scale)),
+            outline=(56, 189, 248, int(200 * alpha_scale)),
             width=3,
         )
 
         curr_y = box_y + 24
-        for ln, lw, lh in zip(wrapped_lines, line_widths, line_heights):
-            tx = (w - lw) // 2
-            draw.text((tx + 3, curr_y + 3), ln, font=caption_font, fill=(0, 0, 0, 220))
-            draw.text((tx, curr_y), ln, font=caption_font, fill=(255, 255, 255, 255))
-            curr_y += lh + 18
+        for ln_idxs, ln_w, lh in zip(lines, line_widths, line_heights):
+            curr_x = (w - ln_w) / 2.0
+            for pos, w_idx in enumerate(ln_idxs):
+                word_txt = active_chunk.words[w_idx]
+                w_start, w_end = active_chunk.word_ranges[w_idx]
+                is_active = w_start <= t <= w_end
+                is_spoken = t > w_end
+
+                if is_active:
+                    fill_col = (250, 204, 21, int(255 * alpha_scale))
+                    # Subtle highlight pill behind active word
+                    pad = 8
+                    ww = word_widths[w_idx]
+                    draw.rounded_rectangle(
+                        [(curr_x - pad, curr_y - 4), (curr_x + ww + pad, curr_y + lh + 8)],
+                        radius=10,
+                        fill=(250, 204, 21, int(38 * alpha_scale)),
+                    )
+                elif is_spoken:
+                    fill_col = (226, 232, 240, int(255 * alpha_scale))
+                else:
+                    fill_col = (255, 255, 255, int(255 * alpha_scale))
+
+                draw.text((curr_x + 3, curr_y + 3), word_txt, font=caption_font, fill=(0, 0, 0, int(220 * alpha_scale)))
+                draw.text((curr_x, curr_y), word_txt, font=caption_font, fill=fill_col)
+                curr_x += word_widths[w_idx] + space_w
+            curr_y += lh + 20
 
     # Bottom progress bar
     bar_w = int(w * p)
     draw.rectangle([(0, h - 14), (bar_w, h)], fill=(56, 189, 248, 255))
-
-    return frame.convert("RGB")
 
 
 def create_video(
@@ -254,7 +276,7 @@ def create_video(
 ) -> Path:
     output_dir.mkdir(parents=True, exist_ok=True)
     video_path = output_dir / "short.mp4"
-    duration = _get_audio_duration(audio_path) + 0.4
+    duration = _get_audio_duration(audio_path) + 0.5
     w, h = config.VIDEO_WIDTH, config.VIDEO_HEIGHT
 
     if bg_video and bg_video.exists():
@@ -283,25 +305,31 @@ def create_video(
             "-r", str(config.VIDEO_FPS),
             "-c:a", "aac",
             "-b:a", "192k",
+            "-movflags", "+faststart",
             "-shortest",
             str(video_path),
         ]
         subprocess.run(cmd, check=True, capture_output=True, text=True)
         return video_path
 
-    # Animated Python -> ffmpeg rawvideo pipe (supports smooth Stickman + perfect raqm Kannada captions)
-    fps = 24
+    fps = config.VIDEO_FPS  # Smooth 30 fps
     total_frames = int(math.ceil(duration * fps))
-    base_bg = _create_gradient_bg(w, h)
-    subtitles = _parse_srt(srt_path)
-    caption_font = _load_caption_font(font_name, 44)
+    chunks = _build_caption_chunks(srt_path, max_words_per_chunk=3)
+    caption_font = _load_caption_font(font_name, 50)
     try:
         badge_font = ImageFont.truetype(config.DEFAULT_FONT, 32)
     except OSError:
         badge_font = ImageFont.load_default()
 
+    badge_label = "KANNADA MOTIVATION" if "kannada" in font_name.lower() else "STICKMAN MOTIVATION"
+
+    # Synthesize subtle motivational pad behind crisp voiceover
+    pad_wav = output_dir / "_ambient_pad.wav"
+    _create_ambient_pad(pad_wav, duration)
+
     cmd = [
         "ffmpeg", "-y",
+        "-loglevel", "error",
         "-f", "rawvideo",
         "-vcodec", "rawvideo",
         "-pix_fmt", "rgb24",
@@ -309,39 +337,50 @@ def create_video(
         "-r", str(fps),
         "-i", "-",
         "-i", str(audio_path),
+        "-i", str(pad_wav),
+        "-filter_complex",
+        "[1:a]aresample=44100,volume=1.35,apad=pad_dur=0.6[vo];"
+        "[2:a]aresample=44100,lowpass=f=650,volume=0.12[bgm];"
+        "[vo][bgm]amix=inputs=2:duration=shortest:dropout_transition=2,alimiter=limit=0.95[aout]",
+        "-map", "0:v",
+        "-map", "[aout]",
+        "-t", f"{duration:.3f}",
         "-c:v", "libx264",
         "-preset", "fast",
+        "-crf", "22",
         "-pix_fmt", "yuv420p",
         "-c:a", "aac",
         "-b:a", "192k",
-        "-shortest",
+        "-movflags", "+faststart",
         str(video_path),
     ]
 
     proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
     assert proc.stdin is not None
 
-    for frame_idx in range(total_frames):
-        t = frame_idx / fps
-        active_caption = ""
-        for start_s, end_s, txt in subtitles:
-            if start_s <= t <= end_s:
-                active_caption = txt
-                break
-
-        if stickman:
-            img = _draw_animated_stickman_frame(
-                base_bg, t, duration, active_caption, caption_font, badge_font
+    canvas = Image.new("RGB", (w, h))
+    try:
+        for frame_idx in range(total_frames):
+            t = frame_idx / fps
+            draw = render_stickman_scene(canvas, t, duration)
+            _draw_caption_overlay(
+                draw, w, h, t, duration, chunks, caption_font, badge_font, badge_label
             )
-        else:
-            img = _draw_animated_stickman_frame(
-                base_bg, t, duration, active_caption, caption_font, badge_font
-            )
-        proc.stdin.write(img.tobytes())
+            proc.stdin.write(canvas.tobytes())
+    except BrokenPipeError:
+        pass
+    finally:
+        try:
+            proc.stdin.close()
+        except BrokenPipeError:
+            pass
 
-    proc.stdin.close()
     stderr_bytes = proc.stderr.read() if proc.stderr else b""
     ret = proc.wait()
+
+    if pad_wav.exists():
+        pad_wav.unlink()
+
     if ret != 0:
         raise RuntimeError(f"ffmpeg failed ({ret}): {stderr_bytes.decode(errors='ignore')}")
 
