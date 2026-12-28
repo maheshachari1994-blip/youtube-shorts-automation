@@ -12,9 +12,9 @@ on:
         required: false
         default: "educational"
       voice:
-        description: "Edge TTS voice"
+        description: "Edge TTS voice (leave empty for auto)"
         required: false
-        default: "en-US-ChristopherNeural"
+        default: ""
 
 jobs:
   build-short:
@@ -31,7 +31,7 @@ jobs:
       - name: Install ffmpeg & fonts
         run: |
           sudo apt-get update
-          sudo apt-get install -y ffmpeg fonts-dejavu-core
+          sudo apt-get install -y ffmpeg fonts-dejavu-core fonts-noto-core
 
       - name: Install Python dependencies
         run: pip install -r requirements.txt
@@ -41,10 +41,14 @@ jobs:
           OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
         run: |
+          VOICE_ARG=""
+          if [ -n "${{ inputs.voice }}" ]; then
+            VOICE_ARG="--voice ${{ inputs.voice }}"
+          fi
           python main.py \
             --topic "${{ inputs.topic }}" \
             --style "${{ inputs.style }}" \
-            --voice "${{ inputs.voice }}"
+            $VOICE_ARG
 
       - name: Upload generated Short bundle
         uses: actions/upload-artifact@v4
