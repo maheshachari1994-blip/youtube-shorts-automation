@@ -19,6 +19,7 @@ def create_thumbnail(
     width: int = config.VIDEO_WIDTH,
     height: int = config.VIDEO_HEIGHT,
     stickman: bool = False,
+    animation_mode: str = "cartoon",
 ) -> Path:
     output_dir.mkdir(parents=True, exist_ok=True)
     thumb_path = output_dir / "thumbnail.png"
@@ -26,9 +27,9 @@ def create_thumbnail(
     img = Image.new("RGB", (width, height))
     draw = ImageDraw.Draw(img)
 
-    # Rich diagonal-like vertical gradient
-    c1 = (15, 23, 42)     # Deep navy
-    c2 = (88, 28, 135)    # Deep purple
+    # Rich vibrant cartoon sky gradient
+    c1 = (14, 116, 144) if animation_mode == "cartoon" else (15, 23, 42)
+    c2 = (88, 28, 135)
     c3 = (15, 23, 42)
     for y in range(height):
         r = y / height
@@ -54,6 +55,8 @@ def create_thumbnail(
     draw.rounded_rectangle([(bx, by), (bx + bw, by + bh)], radius=24, fill=(250, 204, 21))
     draw.text((bx + 40, by + 16), badge_text, font=badge_font, fill=(15, 23, 42))
 
+    show_hero = stickman or animation_mode == "cartoon"
+
     # Main bold wrapped headline
     title_font = _load_font(96)
     lines = textwrap.wrap(headline.upper(), width=14)[:4]
@@ -63,7 +66,7 @@ def create_thumbnail(
         line_heights.append(lb[3] - lb[1])
 
     total_text_h = sum(line_heights) + max(0, len(lines) - 1) * 32
-    curr_y = 540 if stickman else (height - total_text_h) // 2 + 20
+    curr_y = 540 if show_hero else (height - total_text_h) // 2 + 20
 
     for line, lh in zip(lines, line_heights):
         lb = draw.textbbox((0, 0), line, font=title_font)
@@ -79,43 +82,70 @@ def create_thumbnail(
     div_y = curr_y + 30
     draw.rounded_rectangle([(width // 2 - 140, div_y), (width // 2 + 140, div_y + 10)], radius=5, fill=(56, 189, 248))
 
-    if stickman:
-        from .stickman_animator import draw_articulated_stickman
-
-        # Draw glowing sun/goal orb and articulated victory stickman on steps
+    if show_hero:
+        rgba_draw = ImageDraw.Draw(img, "RGBA")
+        # Draw glowing sun/goal orb and steps
         orb_cx, orb_cy = width - 220, div_y + 140
-        for r, col in [(90, (60, 50, 120)), (56, (250, 204, 21))]:
-            draw.ellipse([(orb_cx - r, orb_cy - r), (orb_cx + r, orb_cy + r)], fill=col)
+        for r, col in [(92, (253, 224, 71, 60)), (62, (250, 204, 21, 255))]:
+            rgba_draw.ellipse([(orb_cx - r, orb_cy - r), (orb_cx + r, orb_cy + r)], fill=col, outline=(15, 23, 42, 255) if r == 62 else None, width=5)
 
         steps = [
-            (180, div_y + 470, 400, div_y + 510),
-            (380, div_y + 380, 620, div_y + 420),
-            (580, div_y + 290, 840, div_y + 330),
+            (180, div_y + 470, 400, div_y + 520),
+            (380, div_y + 380, 620, div_y + 430),
+            (580, div_y + 290, 840, div_y + 340),
         ]
-        for idx, (x1, y1, x2, y2) in enumerate(steps):
-            col = (250, 204, 21) if idx == 2 else (56, 189, 248)
-            draw.rounded_rectangle([(x1, y1), (x2, y2)], radius=10, fill=col)
+        if animation_mode == "cartoon":
+            for idx, (x1, y1, x2, y2) in enumerate(steps):
+                rgba_draw.rounded_rectangle([(x1, y1 + 12), (x2, y2)], radius=12, fill=(100, 116, 139, 255), outline=(15, 23, 42, 255), width=5)
+                cap_col = (250, 204, 21, 255) if idx == 2 else (34, 197, 94, 255)
+                rgba_draw.rounded_rectangle([(x1 - 3, y1), (x2 + 3, y1 + 20)], radius=10, fill=cap_col, outline=(15, 23, 42, 255), width=4)
 
-        rgba_draw = ImageDraw.Draw(img, "RGBA")
-        draw_articulated_stickman(
-            rgba_draw,
-            hip_x=500,
-            hip_y=div_y + 262,
-            t=1.2,
-            spine_deg=0,
-            head_tilt_deg=-15,
-            l_hip_deg=-22,
-            l_knee_deg=8,
-            r_hip_deg=22,
-            r_knee_deg=8,
-            l_sh_deg=-126,
-            l_el_deg=-22,
-            r_sh_deg=126,
-            r_el_deg=22,
-            scale=0.95,
-            outline_glow=(250, 204, 21, 90),
-            scarf_speed=2.4,
-        )
+            from .cartoon_animator import draw_cartoon_hero
+            draw_cartoon_hero(
+                rgba_draw,
+                hip_x=500,
+                hip_y=div_y + 280,
+                t=1.2,
+                spine_deg=0,
+                head_tilt_deg=-8,
+                l_hip_deg=-22,
+                l_knee_deg=8,
+                r_hip_deg=22,
+                r_knee_deg=8,
+                l_sh_deg=-102,
+                l_el_deg=-38,
+                r_sh_deg=102,
+                r_el_deg=38,
+                mood="happy",
+                scale=0.95,
+                ground_y=div_y + 382,
+                cape_speed=2.4,
+            )
+        else:
+            for idx, (x1, y1, x2, y2) in enumerate(steps):
+                col = (250, 204, 21, 255) if idx == 2 else (56, 189, 248, 255)
+                rgba_draw.rounded_rectangle([(x1, y1), (x2, y2)], radius=10, fill=col)
+
+            from .stickman_animator import draw_articulated_stickman
+            draw_articulated_stickman(
+                rgba_draw,
+                hip_x=500,
+                hip_y=div_y + 262,
+                t=1.2,
+                spine_deg=0,
+                head_tilt_deg=-15,
+                l_hip_deg=-22,
+                l_knee_deg=8,
+                r_hip_deg=22,
+                r_knee_deg=8,
+                l_sh_deg=-126,
+                l_el_deg=-22,
+                r_sh_deg=126,
+                r_el_deg=22,
+                scale=0.95,
+                outline_glow=(250, 204, 21, 90),
+                scarf_speed=2.4,
+            )
 
     # Bottom CTA pill
     cta_font = _load_font(40)

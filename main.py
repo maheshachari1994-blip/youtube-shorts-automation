@@ -27,11 +27,18 @@ def main() -> None:
     parser.add_argument("--bg-video", type=Path, default=None, help="Optional background video path (mp4)")
     parser.add_argument("--script", default=None, help="Optional custom narration text (skips script generation)")
     parser.add_argument("--stickman", action="store_true", help="Render stickman motivational background")
+    parser.add_argument(
+        "--animation",
+        choices=["cartoon", "stickman"],
+        default="cartoon",
+        help="Animation style (default: cartoon)",
+    )
     args = parser.parse_args()
 
     lower_topic = args.topic.lower()
     is_kannada = "kannada" in lower_topic
-    use_stickman = args.stickman or "stickman" in lower_topic or "sticman" in lower_topic
+    animation_mode = "stickman" if args.stickman else args.animation
+    use_stickman = animation_mode == "stickman"
     voice = args.voice or ("kn-IN-GaganNeural" if is_kannada else config.DEFAULT_VOICE)
     font_name = "Noto Sans Kannada" if is_kannada else "DejaVu Sans"
 
@@ -54,7 +61,7 @@ def main() -> None:
         voice=voice,
     )
 
-    print("[3/4] Rendering 1080x1920 vertical video with subtitles...")
+    print(f"[3/4] Rendering 1080x1920 vertical video ({animation_mode} style) with subtitles...")
     video_path = create_video(
         audio_path=audio_path,
         srt_path=srt_path,
@@ -62,6 +69,7 @@ def main() -> None:
         bg_video=args.bg_video,
         stickman=use_stickman,
         font_name=font_name,
+        animation_mode=animation_mode,
     )
 
     print("[4/4] Creating thumbnail...")
@@ -70,6 +78,7 @@ def main() -> None:
         badge=script_data.get("badge", args.style),
         output_dir=out_dir,
         stickman=use_stickman,
+        animation_mode=animation_mode,
     )
 
     print("\nDone! Generated files:")

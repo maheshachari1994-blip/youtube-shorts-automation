@@ -9,6 +9,7 @@ from typing import List, Optional, Tuple
 from PIL import Image, ImageDraw, ImageFont
 
 import config
+from .cartoon_animator import render_cartoon_scene
 from .stickman_animator import clamp, ease_out_back, render_stickman_scene
 
 
@@ -273,6 +274,7 @@ def create_video(
     bg_video: Optional[Path] = None,
     stickman: bool = False,
     font_name: str = "DejaVu Sans",
+    animation_mode: str = "cartoon",
 ) -> Path:
     output_dir.mkdir(parents=True, exist_ok=True)
     video_path = output_dir / "short.mp4"
@@ -321,7 +323,13 @@ def create_video(
     except OSError:
         badge_font = ImageFont.load_default()
 
-    badge_label = "KANNADA MOTIVATION" if "kannada" in font_name.lower() else "STICKMAN MOTIVATION"
+    use_stickman = (animation_mode == "stickman") or (stickman and animation_mode != "cartoon")
+    if "kannada" in font_name.lower():
+        badge_label = "KANNADA MOTIVATION"
+    elif use_stickman:
+        badge_label = "STICKMAN MOTIVATION"
+    else:
+        badge_label = "2D CARTOON MOTIVATION"
 
     # Synthesize subtle motivational pad behind crisp voiceover
     pad_wav = output_dir / "_ambient_pad.wav"
@@ -362,7 +370,10 @@ def create_video(
     try:
         for frame_idx in range(total_frames):
             t = frame_idx / fps
-            draw = render_stickman_scene(canvas, t, duration)
+            if use_stickman:
+                draw = render_stickman_scene(canvas, t, duration)
+            else:
+                draw = render_cartoon_scene(canvas, t, duration)
             _draw_caption_overlay(
                 draw, w, h, t, duration, chunks, caption_font, badge_font, badge_label
             )

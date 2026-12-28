@@ -15,6 +15,14 @@ on:
         description: "Edge TTS voice (leave empty for auto)"
         required: false
         default: ""
+      animation:
+        description: "Animation style"
+        type: choice
+        options:
+          - cartoon
+          - stickman
+        required: false
+        default: "cartoon"
 
 jobs:
   build-short:
@@ -48,6 +56,7 @@ jobs:
           python main.py \
             --topic "${{ inputs.topic }}" \
             --style "${{ inputs.style }}" \
+            --animation "${{ inputs.animation }}" \
             $VOICE_ARG
 
       - name: Upload generated Short bundle
