@@ -5,8 +5,12 @@ on:
     inputs:
       topic:
         description: "Topic for the YouTube Short"
-        required: true
+        required: false
         default: "3 Python Tricks You Didn't Know"
+      script_file:
+        description: "Optional structured script path (e.g. scripts/cosmic_journey_kannada.json)"
+        required: false
+        default: ""
       style:
         description: "Script style"
         required: false
@@ -19,10 +23,12 @@ on:
         description: "Animation style"
         type: choice
         options:
+          - cosmic
+          - cinematic
           - cartoon
           - stickman
         required: false
-        default: "cartoon"
+        default: "cinematic"
 
 jobs:
   build-short:
@@ -53,11 +59,18 @@ jobs:
           if [ -n "${{ inputs.voice }}" ]; then
             VOICE_ARG="--voice ${{ inputs.voice }}"
           fi
-          python main.py \
-            --topic "${{ inputs.topic }}" \
-            --style "${{ inputs.style }}" \
-            --animation "${{ inputs.animation }}" \
-            $VOICE_ARG
+          if [ -n "${{ inputs.script_file }}" ]; then
+            python main.py \
+              --script-file "${{ inputs.script_file }}" \
+              --animation "${{ inputs.animation }}" \
+              $VOICE_ARG
+          else
+            python main.py \
+              --topic "${{ inputs.topic }}" \
+              --style "${{ inputs.style }}" \
+              --animation "${{ inputs.animation }}" \
+              $VOICE_ARG
+          fi
 
       - name: Upload generated Short bundle
         uses: actions/upload-artifact@v4

@@ -10,6 +10,8 @@ from PIL import Image, ImageDraw, ImageFont
 
 import config
 from .cartoon_animator import render_cartoon_scene
+from .cinematic_animator import build_moody_room_base, render_cinematic_stickman_scene
+from .cosmic_animator import build_cozy_room_base, build_deep_space_base, render_cosmic_scene
 from .stickman_animator import clamp, ease_out_back, render_stickman_scene
 
 
@@ -267,6 +269,38 @@ def _draw_caption_overlay(
     draw.rectangle([(0, h - 14), (bar_w, h)], fill=(56, 189, 248, 255))
 
 
+def _create_cosmic_pad(wav_path: Path, duration: float) -> None:
+    """Generates a deep emotional cosmic space drone (Dm -> C -> Bb -> A)."""
+    sr = 22050
+    n_samples = int(duration * sr)
+    chords = [
+        (73.42, 110.00, 146.83, 174.61),  # Dm
+        (65.41, 98.00, 130.81, 164.81),   # C
+        (58.27, 116.54, 146.83, 174.61),  # Bbmaj7
+        (55.00, 110.00, 138.59, 164.81),  # A
+    ]
+    chord_len = 6.0
+    frames = bytearray()
+    two_pi = 2.0 * math.pi
+    for i in range(n_samples):
+        t = i / sr
+        c_idx = int(t / chord_len) % len(chords)
+        local_t = t % chord_len
+        env = math.sin(math.pi * clamp(local_t / chord_len)) ** 0.5
+        g_env = clamp(t / 1.5) * clamp((duration - t) / 1.8)
+        freqs = chords[c_idx]
+        val = sum(math.sin(two_pi * f * t) for f in freqs) / len(freqs)
+        shimmer = 0.88 + 0.12 * math.sin(two_pi * 0.25 * t)
+        sample = int(max(-1.0, min(1.0, val * env * g_env * shimmer * 0.6)) * 32767)
+        frames.extend(struct.pack("<h", sample))
+
+    with wave.open(str(wav_path), "wb") as wf:
+        wf.setnchannels(1)
+        wf.setsampwidth(2)
+        wf.setframerate(sr)
+        wf.writeframes(bytes(frames))
+
+
 def create_video(
     audio_path: Path,
     srt_path: Path,
@@ -274,7 +308,8 @@ def create_video(
     bg_video: Optional[Path] = None,
     stickman: bool = False,
     font_name: str = "DejaVu Sans",
-    animation_mode: str = "cartoon",
+    animation_mode: str = "cinematic",
+    beats: Optional[List[dict]] = None,
 ) -> Path:
     output_dir.mkdir(parents=True, exist_ok=True)
     video_path = output_dir / "short.mp4"
@@ -314,26 +349,42 @@ def create_video(
         subprocess.run(cmd, check=True, capture_output=True, text=True)
         return video_path
 
-    fps = config.VIDEO_FPS  # Smooth 30 fps
+    fps = 24 if duration > 60.0 else config.VIDEO_FPS
     total_frames = int(math.ceil(duration * fps))
     chunks = _build_caption_chunks(srt_path, max_words_per_chunk=3)
-    caption_font = _load_caption_font(font_name, 50)
+    caption_font = _load_caption_font(font_name, 48)
+    hud_font_sm = _load_caption_font(font_name, 26)
     try:
-        badge_font = ImageFont.truetype(config.DEFAULT_FONT, 32)
+        badge_font = ImageFont.truetype(config.DEFAULT_FONT, 30)
+        hud_font_big = ImageFont.truetype(config.DEFAULT_FONT, 54)
     except OSError:
         badge_font = ImageFont.load_default()
+        hud_font_big = ImageFont.load_default()
 
-    use_stickman = (animation_mode == "stickman") or (stickman and animation_mode != "cartoon")
-    if "kannada" in font_name.lower():
+    mode = "stickman" if (stickman and animation_mode == "stickman") else animation_mode
+    if mode == "cosmic":
+        badge_label = "COSMIC TRUTH"
+    elif "kannada" in font_name.lower():
         badge_label = "KANNADA MOTIVATION"
-    elif use_stickman:
-        badge_label = "STICKMAN MOTIVATION"
-    else:
+    elif mode == "cartoon":
         badge_label = "2D CARTOON MOTIVATION"
+    else:
+        badge_label = "STICKMAN STORY"
 
-    # Synthesize subtle motivational pad behind crisp voiceover
+    room_base = None
+    space_base = None
+    if mode == "cosmic":
+        room_base = build_cozy_room_base(w, h)
+        space_base = build_deep_space_base(w, h)
+    elif mode == "cinematic":
+        room_base = build_moody_room_base(w, h)
+
+    # Synthesize subtle ambient pad behind crisp voiceover
     pad_wav = output_dir / "_ambient_pad.wav"
-    _create_ambient_pad(pad_wav, duration)
+    if mode == "cosmic":
+        _create_cosmic_pad(pad_wav, duration)
+    else:
+        _create_ambient_pad(pad_wav, duration)
 
     cmd = [
         "ffmpeg", "-y",
@@ -348,7 +399,7 @@ def create_video(
         "-i", str(pad_wav),
         "-filter_complex",
         "[1:a]aresample=44100,volume=1.35,apad=pad_dur=0.6[vo];"
-        "[2:a]aresample=44100,lowpass=f=650,volume=0.12[bgm];"
+        "[2:a]aresample=44100,lowpass=f=600,volume=0.14[bgm];"
         "[vo][bgm]amix=inputs=2:duration=shortest:dropout_transition=2,alimiter=limit=0.95[aout]",
         "-map", "0:v",
         "-map", "[aout]",
@@ -370,7 +421,13 @@ def create_video(
     try:
         for frame_idx in range(total_frames):
             t = frame_idx / fps
-            if use_stickman:
+            if mode == "cosmic" and room_base is not None and space_base is not None:
+                draw = render_cosmic_scene(
+                    canvas, room_base, space_base, t, duration, beats or [], hud_font_big, hud_font_sm
+                )
+            elif mode == "cinematic" and room_base is not None:
+                draw = render_cinematic_stickman_scene(canvas, room_base, t, duration)
+            elif mode == "stickman":
                 draw = render_stickman_scene(canvas, t, duration)
             else:
                 draw = render_cartoon_scene(canvas, t, duration)

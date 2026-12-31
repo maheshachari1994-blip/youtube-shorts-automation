@@ -19,10 +19,143 @@ def create_thumbnail(
     width: int = config.VIDEO_WIDTH,
     height: int = config.VIDEO_HEIGHT,
     stickman: bool = False,
-    animation_mode: str = "cartoon",
+    animation_mode: str = "cinematic",
 ) -> Path:
     output_dir.mkdir(parents=True, exist_ok=True)
     thumb_path = output_dir / "thumbnail.png"
+
+    if animation_mode == "cosmic":
+        from .cosmic_animator import (
+            _draw_armchair_and_seated_hero,
+            _draw_spinning_earth,
+            build_deep_space_base,
+        )
+
+        img = build_deep_space_base(width, height)
+        _draw_spinning_earth(img, width // 2, 1080, 260, 1.2, spin_speed=1.0)
+        rgba_draw = ImageDraw.Draw(img, "RGBA")
+        _draw_armchair_and_seated_hero(
+            rgba_draw, width // 2, 1080 - 260 + 16, 1.2,
+            mood="surprised", lean_forward=0.25, scale=0.68, shadow=False,
+        )
+
+        draw = ImageDraw.Draw(img)
+        draw.rectangle([(24, 24), (width - 24, height - 24)], outline=(56, 189, 248), width=5)
+
+        badge_font = _load_font(40)
+        badge_text = badge.upper().strip() or "COSMIC TRUTH"
+        bbox = draw.textbbox((0, 0), badge_text, font=badge_font)
+        bw = bbox[2] - bbox[0] + 76
+        bh = bbox[3] - bbox[1] + 34
+        bx = (width - bw) // 2
+        by = 155
+        draw.rounded_rectangle([(bx, by), (bx + bw, by + bh)], radius=22, fill=(56, 189, 248))
+        draw.text((bx + 38, by + 13), badge_text, font=badge_font, fill=(15, 23, 42))
+
+        title_font = _load_font(86)
+        lines = textwrap.wrap(headline.upper(), width=15)[:3]
+        curr_y = 285
+        for line in lines:
+            lb = draw.textbbox((0, 0), line, font=title_font)
+            lw = lb[2] - lb[0]
+            lh = lb[3] - lb[1]
+            tx = (width - lw) // 2
+            draw.text((tx + 6, curr_y + 6), line, font=title_font, fill=(0, 0, 0))
+            draw.text((tx, curr_y), line, font=title_font, fill=(250, 204, 21) if "KM/H" in line else (255, 255, 255))
+            curr_y += lh + 24
+
+        cta_font = _load_font(40)
+        cta_text = "WATCH FULL SHORT"
+        cb = draw.textbbox((0, 0), cta_text, font=cta_font)
+        cw = cb[2] - cb[0] + 70
+        ch = cb[3] - cb[1] + 36
+        cx = (width - cw) // 2
+        cy = height - 220
+        draw.rounded_rectangle([(cx, cy), (cx + cw, cy + ch)], radius=20, fill=(250, 204, 21))
+        draw.text((cx + 35, cy + 14), cta_text, font=cta_font, fill=(15, 23, 42))
+
+        img.save(thumb_path)
+        return thumb_path
+
+    if animation_mode == "cinematic" and not stickman:
+        from .cinematic_animator import (
+            _draw_ornate_mirror_with_reflection,
+            build_moody_room_base,
+            draw_shaded_stickman,
+        )
+
+        img = build_moody_room_base(width, height)
+        draw = ImageDraw.Draw(img)
+        draw.rectangle([(24, 24), (width - 24, height - 24)], outline=(251, 191, 36), width=5)
+
+        badge_font = _load_font(42)
+        badge_text = badge.upper().strip() or "SHORTS"
+        bbox = draw.textbbox((0, 0), badge_text, font=badge_font)
+        bw = bbox[2] - bbox[0] + 76
+        bh = bbox[3] - bbox[1] + 36
+        bx = (width - bw) // 2
+        by = 190
+        draw.rounded_rectangle([(bx, by), (bx + bw, by + bh)], radius=22, fill=(250, 204, 21))
+        draw.text((bx + 38, by + 14), badge_text, font=badge_font, fill=(15, 23, 42))
+
+        title_font = _load_font(90)
+        lines = textwrap.wrap(headline.upper(), width=14)[:3]
+        curr_y = 330
+        for line in lines:
+            lb = draw.textbbox((0, 0), line, font=title_font)
+            lw = lb[2] - lb[0]
+            lh = lb[3] - lb[1]
+            tx = (width - lw) // 2
+            draw.text((tx + 6, curr_y + 6), line, font=title_font, fill=(0, 0, 0))
+            draw.text((tx, curr_y), line, font=title_font, fill=(255, 255, 255))
+            curr_y += lh + 26
+
+        mx, my, mw, mh = 560, 620, 360, 505
+        _draw_ornate_mirror_with_reflection(
+            img, mx, my, mw, mh, 1.0,
+            refl_hip_x=mw * 0.48,
+            refl_hip_y=mh - 110,
+            refl_mood="determined",
+            refl_spine=-2,
+            refl_head_tilt=-6,
+            refl_l_sh=-28, refl_l_el=82,
+            refl_r_sh=90, refl_r_el=14,
+            refl_l_hip=-14, refl_l_knee=10,
+            refl_r_hip=14, refl_r_knee=10,
+            refl_aura=175,
+        )
+        rgba_draw = ImageDraw.Draw(img, "RGBA")
+        draw_shaded_stickman(
+            rgba_draw,
+            hip_x=375,
+            hip_y=1140 - 110,
+            t=1.0,
+            spine_deg=14,
+            head_tilt_deg=10,
+            l_hip_deg=-14, l_knee_deg=12,
+            r_hip_deg=14, r_knee_deg=12,
+            l_sh_deg=10, l_el_deg=20,
+            r_sh_deg=22, r_el_deg=22,
+            mood="sad",
+            hand_pose="relaxed",
+            scale=1.1,
+            facing=1,
+            light_dir=1,
+            ground_y=1140,
+        )
+
+        cta_font = _load_font(40)
+        cta_text = "WATCH FULL SHORT"
+        cb = draw.textbbox((0, 0), cta_text, font=cta_font)
+        cw = cb[2] - cb[0] + 70
+        ch = cb[3] - cb[1] + 36
+        cx = (width - cw) // 2
+        cy = height - 240
+        draw.rounded_rectangle([(cx, cy), (cx + cw, cy + ch)], radius=20, fill=(250, 204, 21))
+        draw.text((cx + 35, cy + 14), cta_text, font=cta_font, fill=(15, 23, 42))
+
+        img.save(thumb_path)
+        return thumb_path
 
     img = Image.new("RGB", (width, height))
     draw = ImageDraw.Draw(img)
