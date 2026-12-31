@@ -36,18 +36,26 @@ def main() -> None:
         default=None,
         help="Animation style",
     )
+    parser.add_argument(
+        "--ratio",
+        choices=["9:16", "16:9"],
+        default=None,
+        help="Video aspect ratio (9:16 vertical or 16:9 landscape)",
+    )
     args = parser.parse_args()
 
     if not args.topic and not args.script_file:
         parser.error("Either --topic or --script-file is required.")
 
     beats_dicts = None
+    ratio = args.ratio or "9:16"
     if args.script_file and args.script_file.exists():
         raw = json.loads(args.script_file.read_text(encoding="utf-8"))
         topic_label = args.topic or args.script_file.stem.replace("_", " ")
         out_dir = config.OUTPUT_DIR / _slugify(topic_label)
         out_dir.mkdir(parents=True, exist_ok=True)
 
+        ratio = args.ratio or raw.get("ratio", "16:9")
         animation_mode = args.animation or raw.get("animation", "cosmic")
         use_stickman = animation_mode == "stickman"
         voice = args.voice or raw.get("voice", "kn-IN-GaganNeural")
@@ -98,7 +106,8 @@ def main() -> None:
             voice=voice,
         )
 
-    print(f"[3/4] Rendering 1080x1920 vertical video ({animation_mode} style) with subtitles...")
+    width, height = (1920, 1080) if ratio == "16:9" else (config.VIDEO_WIDTH, config.VIDEO_HEIGHT)
+    print(f"[3/4] Rendering {width}x{height} ({ratio}, {animation_mode} style) video with subtitles...")
     video_path = create_video(
         audio_path=audio_path,
         srt_path=srt_path,
@@ -108,6 +117,8 @@ def main() -> None:
         font_name=font_name,
         animation_mode=animation_mode,
         beats=beats_dicts,
+        width=width,
+        height=height,
     )
 
     print("[4/4] Creating thumbnail...")
@@ -115,6 +126,8 @@ def main() -> None:
         headline=script_data.get("thumbnail_text", topic_label),
         badge=script_data.get("badge", args.style),
         output_dir=out_dir,
+        width=width,
+        height=height,
         stickman=use_stickman,
         animation_mode=animation_mode,
     )

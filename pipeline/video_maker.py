@@ -174,15 +174,16 @@ def _draw_caption_overlay(
     badge_label: str,
 ) -> None:
     p = clamp(t / max(duration, 0.1))
+    landscape = w > h
 
-    # Top motivational pill badge with subtle breathing pulse
+    # Top motivational pill badge
     bb = draw.textbbox((0, 0), badge_label, font=badge_font)
-    bw = bb[2] - bb[0] + 64
-    bh = bb[3] - bb[1] + 28
+    bw = bb[2] - bb[0] + 58
+    bh = bb[3] - bb[1] + 24
     bx = (w - bw) // 2
-    by = 82
+    by = 34 if landscape else 82
     draw.rounded_rectangle([(bx, by), (bx + bw, by + bh)], radius=20, fill=(250, 204, 21, 235))
-    draw.text((bx + 32, by + 10), badge_label, font=badge_font, fill=(15, 23, 42, 255))
+    draw.text((bx + 29, by + 9), badge_label, font=badge_font, fill=(15, 23, 42, 255))
 
     # Active animated karaoke caption
     active_chunk: Optional[CaptionChunk] = None
@@ -193,14 +194,13 @@ def _draw_caption_overlay(
 
     if active_chunk:
         pop = ease_out_back(clamp((t - active_chunk.start) / 0.14))
-        slide_y = int((1.0 - pop) * 26)
+        slide_y = int((1.0 - pop) * 20)
         alpha_scale = clamp((t - active_chunk.start) / 0.10)
 
         space_w = draw.textlength(" ", font=caption_font)
         word_widths = [draw.textlength(wd, font=caption_font) for wd in active_chunk.words]
 
-        # Wrap words into max 2 balanced lines if wider than box limit
-        max_line_w = w - 150
+        max_line_w = (w - 320) if landscape else (w - 150)
         lines: List[List[int]] = [[]]
         curr_w = 0.0
         for idx, ww in enumerate(word_widths):
@@ -217,28 +217,28 @@ def _draw_caption_overlay(
         for ln_idxs in lines:
             ln_txt = " ".join(active_chunk.words[i] for i in ln_idxs)
             lb = draw.textbbox((0, 0), ln_txt, font=caption_font)
-            line_heights.append(max(44, lb[3] - lb[1]))
+            line_heights.append(max(40, lb[3] - lb[1]))
             ln_w = sum(word_widths[i] for i in ln_idxs) + space_w * max(0, len(ln_idxs) - 1)
             line_widths.append(ln_w)
 
-        total_h = sum(line_heights) + max(0, len(lines) - 1) * 20
-        box_w = min(w - 72, int(max(line_widths) + 84))
-        box_h = total_h + 56
+        total_h = sum(line_heights) + max(0, len(lines) - 1) * 16
+        box_w = min(w - 120, int(max(line_widths) + 84))
+        box_h = total_h + 44
         box_x = (w - box_w) // 2
-        box_y = h - 340 - box_h // 2 + slide_y
+        box_y = (h - 115 - box_h // 2 + slide_y) if landscape else (h - 340 - box_h // 2 + slide_y)
 
         draw.rounded_rectangle(
             [(box_x, box_y), (box_x + box_w, box_y + box_h)],
-            radius=26,
+            radius=24,
             fill=(15, 23, 42, int(222 * alpha_scale)),
             outline=(56, 189, 248, int(200 * alpha_scale)),
             width=3,
         )
 
-        curr_y = box_y + 24
+        curr_y = box_y + 18
         for ln_idxs, ln_w, lh in zip(lines, line_widths, line_heights):
             curr_x = (w - ln_w) / 2.0
-            for pos, w_idx in enumerate(ln_idxs):
+            for w_idx in ln_idxs:
                 word_txt = active_chunk.words[w_idx]
                 w_start, w_end = active_chunk.word_ranges[w_idx]
                 is_active = w_start <= t <= w_end
@@ -246,11 +246,10 @@ def _draw_caption_overlay(
 
                 if is_active:
                     fill_col = (250, 204, 21, int(255 * alpha_scale))
-                    # Subtle highlight pill behind active word
                     pad = 8
                     ww = word_widths[w_idx]
                     draw.rounded_rectangle(
-                        [(curr_x - pad, curr_y - 4), (curr_x + ww + pad, curr_y + lh + 8)],
+                        [(curr_x - pad, curr_y - 4), (curr_x + ww + pad, curr_y + lh + 6)],
                         radius=10,
                         fill=(250, 204, 21, int(38 * alpha_scale)),
                     )
@@ -262,11 +261,11 @@ def _draw_caption_overlay(
                 draw.text((curr_x + 3, curr_y + 3), word_txt, font=caption_font, fill=(0, 0, 0, int(220 * alpha_scale)))
                 draw.text((curr_x, curr_y), word_txt, font=caption_font, fill=fill_col)
                 curr_x += word_widths[w_idx] + space_w
-            curr_y += lh + 20
+            curr_y += lh + 16
 
     # Bottom progress bar
     bar_w = int(w * p)
-    draw.rectangle([(0, h - 14), (bar_w, h)], fill=(56, 189, 248, 255))
+    draw.rectangle([(0, h - 12), (bar_w, h)], fill=(56, 189, 248, 255))
 
 
 def _create_cosmic_pad(wav_path: Path, duration: float) -> None:
@@ -310,11 +309,14 @@ def create_video(
     font_name: str = "DejaVu Sans",
     animation_mode: str = "cinematic",
     beats: Optional[List[dict]] = None,
+    width: int = config.VIDEO_WIDTH,
+    height: int = config.VIDEO_HEIGHT,
 ) -> Path:
     output_dir.mkdir(parents=True, exist_ok=True)
     video_path = output_dir / "short.mp4"
     duration = _get_audio_duration(audio_path) + 0.5
-    w, h = config.VIDEO_WIDTH, config.VIDEO_HEIGHT
+    w, h = width, height
+    landscape = w > h
 
     if bg_video and bg_video.exists():
         escaped_srt = str(srt_path.resolve()).replace("\\", "/").replace(":", "\\:")
@@ -351,12 +353,12 @@ def create_video(
 
     fps = 24 if duration > 60.0 else config.VIDEO_FPS
     total_frames = int(math.ceil(duration * fps))
-    chunks = _build_caption_chunks(srt_path, max_words_per_chunk=3)
-    caption_font = _load_caption_font(font_name, 48)
-    hud_font_sm = _load_caption_font(font_name, 26)
+    chunks = _build_caption_chunks(srt_path, max_words_per_chunk=5 if landscape else 3)
+    caption_font = _load_caption_font(font_name, 42 if landscape else 48)
+    hud_font_sm = _load_caption_font(font_name, 28 if landscape else 26)
     try:
-        badge_font = ImageFont.truetype(config.DEFAULT_FONT, 30)
-        hud_font_big = ImageFont.truetype(config.DEFAULT_FONT, 54)
+        badge_font = ImageFont.truetype(config.DEFAULT_FONT, 26 if landscape else 30)
+        hud_font_big = ImageFont.truetype(config.DEFAULT_FONT, 62 if landscape else 54)
     except OSError:
         badge_font = ImageFont.load_default()
         hud_font_big = ImageFont.load_default()

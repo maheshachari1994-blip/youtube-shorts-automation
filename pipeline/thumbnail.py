@@ -32,47 +32,88 @@ def create_thumbnail(
         )
 
         img = build_deep_space_base(width, height)
-        _draw_spinning_earth(img, width // 2, 1080, 260, 1.2, spin_speed=1.0)
-        rgba_draw = ImageDraw.Draw(img, "RGBA")
-        _draw_armchair_and_seated_hero(
-            rgba_draw, width // 2, 1080 - 260 + 16, 1.2,
-            mood="surprised", lean_forward=0.25, scale=0.68, shadow=False,
-        )
+        landscape = width > height
+        if landscape:
+            earth_cx, earth_cy, earth_r = int(width * 0.72), int(height * 0.56), 240
+            _draw_spinning_earth(img, earth_cx, earth_cy, earth_r, 1.2, spin_speed=1.0)
+            rgba_draw = ImageDraw.Draw(img, "RGBA")
+            _draw_armchair_and_seated_hero(
+                rgba_draw, earth_cx, earth_cy - earth_r + 14, 1.2,
+                mood="surprised", lean_forward=0.25, scale=0.62, shadow=False,
+            )
 
-        draw = ImageDraw.Draw(img)
-        draw.rectangle([(24, 24), (width - 24, height - 24)], outline=(56, 189, 248), width=5)
+            draw = ImageDraw.Draw(img)
+            draw.rectangle([(24, 24), (width - 24, height - 24)], outline=(56, 189, 248), width=5)
 
-        badge_font = _load_font(40)
-        badge_text = badge.upper().strip() or "COSMIC TRUTH"
-        bbox = draw.textbbox((0, 0), badge_text, font=badge_font)
-        bw = bbox[2] - bbox[0] + 76
-        bh = bbox[3] - bbox[1] + 34
-        bx = (width - bw) // 2
-        by = 155
-        draw.rounded_rectangle([(bx, by), (bx + bw, by + bh)], radius=22, fill=(56, 189, 248))
-        draw.text((bx + 38, by + 13), badge_text, font=badge_font, fill=(15, 23, 42))
+            badge_font = _load_font(38)
+            badge_text = badge.upper().strip() or "COSMIC TRUTH"
+            bbox = draw.textbbox((0, 0), badge_text, font=badge_font)
+            bw = bbox[2] - bbox[0] + 68
+            bh = bbox[3] - bbox[1] + 32
+            bx, by = 110, 170
+            draw.rounded_rectangle([(bx, by), (bx + bw, by + bh)], radius=20, fill=(56, 189, 248))
+            draw.text((bx + 34, by + 12), badge_text, font=badge_font, fill=(15, 23, 42))
 
-        title_font = _load_font(86)
-        lines = textwrap.wrap(headline.upper(), width=15)[:3]
-        curr_y = 285
-        for line in lines:
-            lb = draw.textbbox((0, 0), line, font=title_font)
-            lw = lb[2] - lb[0]
-            lh = lb[3] - lb[1]
-            tx = (width - lw) // 2
-            draw.text((tx + 6, curr_y + 6), line, font=title_font, fill=(0, 0, 0))
-            draw.text((tx, curr_y), line, font=title_font, fill=(250, 204, 21) if "KM/H" in line else (255, 255, 255))
-            curr_y += lh + 24
+            title_font = _load_font(94)
+            lines = textwrap.wrap(headline.upper(), width=15)[:3]
+            curr_y = 295
+            for line in lines:
+                lb = draw.textbbox((0, 0), line, font=title_font)
+                lh = lb[3] - lb[1]
+                draw.text((116, curr_y + 6), line, font=title_font, fill=(0, 0, 0))
+                draw.text((110, curr_y), line, font=title_font, fill=(250, 204, 21) if "KM/H" in line else (255, 255, 255))
+                curr_y += lh + 26
 
-        cta_font = _load_font(40)
-        cta_text = "WATCH FULL SHORT"
-        cb = draw.textbbox((0, 0), cta_text, font=cta_font)
-        cw = cb[2] - cb[0] + 70
-        ch = cb[3] - cb[1] + 36
-        cx = (width - cw) // 2
-        cy = height - 220
-        draw.rounded_rectangle([(cx, cy), (cx + cw, cy + ch)], radius=20, fill=(250, 204, 21))
-        draw.text((cx + 35, cy + 14), cta_text, font=cta_font, fill=(15, 23, 42))
+            cta_font = _load_font(38)
+            cta_text = "WATCH FULL VIDEO"
+            cb = draw.textbbox((0, 0), cta_text, font=cta_font)
+            cw = cb[2] - cb[0] + 68
+            ch = cb[3] - cb[1] + 32
+            cx, cy = 110, height - 220
+            draw.rounded_rectangle([(cx, cy), (cx + cw, cy + ch)], radius=20, fill=(250, 204, 21))
+            draw.text((cx + 34, cy + 12), cta_text, font=cta_font, fill=(15, 23, 42))
+        else:
+            _draw_spinning_earth(img, width // 2, 1080, 260, 1.2, spin_speed=1.0)
+            rgba_draw = ImageDraw.Draw(img, "RGBA")
+            _draw_armchair_and_seated_hero(
+                rgba_draw, width // 2, 1080 - 260 + 16, 1.2,
+                mood="surprised", lean_forward=0.25, scale=0.68, shadow=False,
+            )
+
+            draw = ImageDraw.Draw(img)
+            draw.rectangle([(24, 24), (width - 24, height - 24)], outline=(56, 189, 248), width=5)
+
+            badge_font = _load_font(40)
+            badge_text = badge.upper().strip() or "COSMIC TRUTH"
+            bbox = draw.textbbox((0, 0), badge_text, font=badge_font)
+            bw = bbox[2] - bbox[0] + 76
+            bh = bbox[3] - bbox[1] + 34
+            bx = (width - bw) // 2
+            by = 155
+            draw.rounded_rectangle([(bx, by), (bx + bw, by + bh)], radius=22, fill=(56, 189, 248))
+            draw.text((bx + 38, by + 13), badge_text, font=badge_font, fill=(15, 23, 42))
+
+            title_font = _load_font(86)
+            lines = textwrap.wrap(headline.upper(), width=15)[:3]
+            curr_y = 285
+            for line in lines:
+                lb = draw.textbbox((0, 0), line, font=title_font)
+                lw = lb[2] - lb[0]
+                lh = lb[3] - lb[1]
+                tx = (width - lw) // 2
+                draw.text((tx + 6, curr_y + 6), line, font=title_font, fill=(0, 0, 0))
+                draw.text((tx, curr_y), line, font=title_font, fill=(250, 204, 21) if "KM/H" in line else (255, 255, 255))
+                curr_y += lh + 24
+
+            cta_font = _load_font(40)
+            cta_text = "WATCH FULL SHORT"
+            cb = draw.textbbox((0, 0), cta_text, font=cta_font)
+            cw = cb[2] - cb[0] + 70
+            ch = cb[3] - cb[1] + 36
+            cx = (width - cw) // 2
+            cy = height - 220
+            draw.rounded_rectangle([(cx, cy), (cx + cw, cy + ch)], radius=20, fill=(250, 204, 21))
+            draw.text((cx + 35, cy + 14), cta_text, font=cta_font, fill=(15, 23, 42))
 
         img.save(thumb_path)
         return thumb_path

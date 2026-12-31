@@ -29,6 +29,14 @@ on:
           - stickman
         required: false
         default: "cinematic"
+      ratio:
+        description: "Aspect ratio"
+        type: choice
+        options:
+          - "16:9"
+          - "9:16"
+        required: false
+        default: "16:9"
 
 jobs:
   build-short:
@@ -63,12 +71,14 @@ jobs:
             python main.py \
               --script-file "${{ inputs.script_file }}" \
               --animation "${{ inputs.animation }}" \
+              --ratio "${{ inputs.ratio }}" \
               $VOICE_ARG
           else
             python main.py \
               --topic "${{ inputs.topic }}" \
               --style "${{ inputs.style }}" \
               --animation "${{ inputs.animation }}" \
+              --ratio "${{ inputs.ratio }}" \
               $VOICE_ARG
           fi
 
